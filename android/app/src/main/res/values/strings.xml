@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Guardian</string>
+    <string name="acc_desc">يسمح للمساعد بقراءة الشاشة والنقر والكتابة داخل التطبيقات بطلب منك فقط. لا يجمع أي بيانات في الخلفية.</string>
+</resources>

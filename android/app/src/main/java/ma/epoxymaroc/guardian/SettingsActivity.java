@@ -26,6 +26,7 @@ import java.util.List;
 public class SettingsActivity extends Activity {
     private Spinner spinner;
     private EditText url, model, key, vt;
+    private android.widget.CheckBox fb;
     private TextView result;
     private int current = 0;
 
@@ -83,7 +84,7 @@ public class SettingsActivity extends Activity {
         spinner.setSelection(current);
         l.addView(spinner);
 
-        l.addView(label("مفتاح API"));
+        l.addView(label("مفتاح API (يمكن إضافة عدة مفاتيح مفصولة بفاصلة، يُستعمل التالي عند نفاد الأول)"));
         key = field(true);
         l.addView(key);
         l.addView(label("النموذج (Model)"));
@@ -97,6 +98,11 @@ public class SettingsActivity extends Activity {
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { current = pos; load(); }
             @Override public void onNothingSelected(AdapterView<?> p) { }
         });
+
+        fb = new android.widget.CheckBox(this);
+        fb.setText("استعمله كمحرك احتياطي تلقائياً عند نفاد الرصيد أو حدوث خطأ");
+        fb.setTextColor(MainActivity.STEEL);
+        l.addView(fb);
 
         l.addView(button("حفظ واستعمال هذا المحرك", v -> { save(); toast("تم الحفظ"); }));
         l.addView(button("اختبار الاتصال", v -> test()));
@@ -132,12 +138,14 @@ public class SettingsActivity extends Activity {
         key.setText(Prefs.getKey(this, id));
         model.setText(Prefs.getModel(this, id));
         url.setText(Prefs.getUrl(this, id));
+        fb.setChecked(Prefs.getFallback(this, id));
     }
 
     private void save() {
         String id = Prefs.PROVIDERS[current][0];
         Prefs.save(this, id, key.getText().toString(), url.getText().toString(), model.getText().toString());
         Prefs.setActive(this, id);
+        Prefs.setFallback(this, id, fb.isChecked());
         Prefs.setVtKey(this, vt.getText().toString());
     }
 
@@ -151,7 +159,7 @@ public class SettingsActivity extends Activity {
             try {
                 List<String[]> m = new ArrayList<>();
                 m.add(new String[]{"user", "قل فقط: جاهز"});
-                out = "✔ " + Ai.chat(this, "Réponds brièvement.", m).trim();
+                out = "✔ " + Ai.chat(this, "Réponds brièvement.", m, false).trim();
             } catch (Exception e) {
                 out = "✘ " + e.getMessage();
             }

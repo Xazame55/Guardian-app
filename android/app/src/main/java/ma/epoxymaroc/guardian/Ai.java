@@ -11,26 +11,107 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.List;
 
 /** Client multi-fournisseurs : API compatibles OpenAI, Anthropic et Gemini. */
 public class Ai {
 
-    /** msgs : liste de {role, content} avec role = user | assistant */
+    /** Dernier changement de moteur (pour informer l'utilisateur). */
+    public static volatile String lastNote = null;
+    private static String lastUsed = null;
+    private static final Map<String, Long> cooldown = new HashMap<>();
+
+    static class Cand {
+        final String id, key;
+        Cand(String id, String key) { this.id = id; this.key = key; }
+        String ck() { return id + "|" + key; }
+        String label() {
+            String l = Prefs.provider(id)[1];
+            List<String> ks = null;
+            return l;
+        }
+    }
+
+    /** Liste ordonnée : clés du moteur actif, puis moteurs de secours (si activés). */
+    static List<Cand> candidates(Context c, boolean allowFallback) {
+        List<Cand> out = new ArrayList<>();
+        String active = Prefs.active(c);
+        addCands(c, active, out, true);
+        if (allowFallback) {
+            for (String[] p : Prefs.PROVIDERS) {
+                if (p[0].equals(active)) continue;
+                boolean keyless = p[0].equals("ollama") || p[0].equals("custom");
+                if (keyless ? (Prefs.hasFallbackFlag(c, p[0]) && Prefs.getFallback(c, p[0])) : Prefs.getFallback(c, p[0]))
+                    addCands(c, p[0], out, false);
+            }
+        }
+        return out;
+    }
+
+    private static void addCands(Context c, String id, List<Cand> out, boolean force) {
+        List<String> keys = Prefs.getKeys(c, id);
+        if (keys.isEmpty()) {
+            if (id.equals("ollama") || id.equals("custom")) out.add(new Cand(id, ""));
+            return;
+        }
+        for (String k : keys) out.add(new Cand(id, k));
+    }
+
     public static String chat(Context c, String system, List<String[]> msgs) throws Exception {
-        String id = Prefs.active(c);
-        String[] p = Prefs.provider(id);
-        String type = p[2];
-        String key = Prefs.getKey(c, id);
-        String base = Prefs.getUrl(c, id);
-        String model = Prefs.getModel(c, id);
-        if (key.isEmpty() && !id.equals("ollama") && !id.equals("custom")) {
+        return chat(c, system, msgs, true);
+    }
+
+    /** Essaie les moteurs/clés dans l'ordre ; en cas de quota épuisé ou d'erreur, passe au suivant avec la même conversation. */
+    public static synchronized String chat(Context c, String system, List<String[]> msgs, boolean allowFallback) throws Exception {
+        List<Cand> list = candidates(c, allowFallback);
+        if (list.isEmpty()) {
+            String[] p = Prefs.provider(Prefs.active(c));
             throw new Exception("مفتاح API غير موجود. افتح الإعدادات وأدخل مفتاح " + p[1]);
         }
         List<String[]> m = normalize(msgs);
-        if (type.equals("anthropic")) return anthropic(base, key, model, system, m);
-        if (type.equals("gemini")) return gemini(base, key, model, system, m);
-        return openai(base, key, model, system, m);
+        StringBuilder errs = new StringBuilder();
+        long now = System.currentTimeMillis();
+        List<Cand> skipped = new ArrayList<>();
+        for (int pass = 0; pass < 2; pass++) {
+            List<Cand> todo = pass == 0 ? list : skipped;
+            for (Cand cd : todo) {
+                Long until = cooldown.get(cd.ck());
+                if (pass == 0 && until != null && until > now && list.size() > 1) { skipped.add(cd); continue; }
+                try {
+                    String r = call(c, cd, system, m);
+                    cooldown.remove(cd.ck());
+                    if (!cd.ck().equals(lastUsed)) {
+                        if (lastUsed != null || !cd.ck().equals(list.get(0).ck()))
+                            lastNote = "المحرك الآن: " + Prefs.provider(cd.id)[1] + (Prefs.getKeys(c, cd.id).size() > 1 ? " (مفتاح " + (Prefs.getKeys(c, cd.id).indexOf(cd.key) + 1) + ")" : "");
+                        lastUsed = cd.ck();
+                    }
+                    return r;
+                } catch (Exception e) {
+                    String msg = String.valueOf(e.getMessage());
+                    String lo = msg.toLowerCase(Locale.ROOT);
+                    boolean limit = lo.contains("http 429") || lo.contains("http 402") || lo.contains("http 401") || lo.contains("http 403")
+                        || lo.contains("quota") || lo.contains("rate") || lo.contains("limit") || lo.contains("credit")
+                        || lo.contains("billing") || lo.contains("insufficient") || lo.contains("balance") || lo.contains("exceeded");
+                    cooldown.put(cd.ck(), System.currentTimeMillis() + (limit ? 10 * 60 * 1000L : 60 * 1000L));
+                    String shortMsg = msg.length() > 160 ? msg.substring(0, 160) : msg;
+                    errs.append("• ").append(Prefs.provider(cd.id)[1]).append(": ").append(shortMsg.replace('\n', ' ')).append("\n");
+                }
+            }
+            if (skipped.isEmpty()) break;
+        }
+        throw new Exception("فشلت كل المحركات:\n" + errs);
+    }
+
+    static String call(Context c, Cand cd, String system, List<String[]> m) throws Exception {
+        String[] p = Prefs.provider(cd.id);
+        String base = Prefs.getUrl(c, cd.id);
+        String model = Prefs.getModel(c, cd.id);
+        if (p[2].equals("anthropic")) return anthropic(base, cd.key, model, system, m);
+        if (p[2].equals("gemini")) return gemini(base, cd.key, model, system, m);
+        return openai(base, cd.key, model, system, m);
     }
 
     /** Fusionne les messages consécutifs du même rôle et force le premier message à être « user ». */

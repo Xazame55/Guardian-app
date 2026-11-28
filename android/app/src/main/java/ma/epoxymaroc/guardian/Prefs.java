@@ -2,6 +2,8 @@ package ma.epoxymaroc.guardian;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Prefs {
     // id, label, type, baseUrl, model
@@ -44,6 +46,19 @@ public class Prefs {
         sp(c).edit().putString("key_" + id, key.trim()).putString("url_" + id, url.trim())
             .putString("model_" + id, model.trim()).apply();
     }
+
+    /** Plusieurs clés possibles, séparées par virgule / espace / retour à la ligne. */
+    public static List<String> getKeys(Context c, String id) {
+        List<String> out = new ArrayList<>();
+        for (String k : getKey(c, id).split("[,\\s]+")) if (!k.trim().isEmpty()) out.add(k.trim());
+        return out;
+    }
+
+    public static boolean hasFallbackFlag(Context c, String id) { return sp(c).contains("fb_" + id); }
+    public static boolean getFallback(Context c, String id) {
+        return sp(c).getBoolean("fb_" + id, !getKeys(c, id).isEmpty());
+    }
+    public static void setFallback(Context c, String id, boolean v) { sp(c).edit().putBoolean("fb_" + id, v).apply(); }
 
     public static String vtKey(Context c) { return sp(c).getString("vt_key", ""); }
     public static void setVtKey(Context c, String k) { sp(c).edit().putString("vt_key", k.trim()).apply(); }

@@ -60,6 +60,7 @@ public class Agent {
             String system = systemPrompt();
             for (int step = 0; step < 10; step++) {
                 String raw = Ai.chat(ctx, system, history);
+                if (Ai.lastNote != null) { l.onTool(Ai.lastNote); Ai.lastNote = null; }
                 JSONObject o = parse(raw);
                 if (o == null) {
                     history.add(new String[]{"assistant", raw});
